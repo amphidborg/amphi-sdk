@@ -181,6 +181,7 @@ pub mod language_host {
     pub const BIND_SQL_COMMAND: &str = "bind_sql_command";
     pub const CATALOG: &str = "catalog";
     pub const EXECUTE_SCALAR: &str = "execute_scalar";
+    pub const EXECUTE_SQL: &str = "execute_sql";
     pub const EXECUTE_QUERY: &str = "execute_query";
     pub const EXECUTE_COMMAND: &str = "execute_command";
     pub const FUNCTION_SAVEPOINT: &str = "function_savepoint";
