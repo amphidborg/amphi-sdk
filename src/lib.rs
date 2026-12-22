@@ -1455,6 +1455,11 @@ mod tests {
     fn macro_definition_has_the_c_abi_signature() {
         assert_eq!(slugify_abi::DEFINITION.arg_count, 1);
         assert_eq!(slugify_abi::DEFINITION.return_type, 25);
+        assert_eq!(
+            slugify_abi::DEFINITION.size as usize,
+            std::mem::size_of::<FunctionDefinition>()
+        );
+        assert_eq!(ABI_V1, 1);
     }
 
     #[test]

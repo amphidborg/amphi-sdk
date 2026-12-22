@@ -18,6 +18,10 @@ source tree. The engine supplies the ABI host table at load time.
 The SDK does not contain the engine, catalog implementation, executor, or any
 private Amphi crate.
 
+The ABI v1 compatibility policy and release gates are documented in
+[`docs/abi-v1.md`](docs/abi-v1.md). The SDK is still `0.x`; ABI v1 is the
+current incubating contract and is not yet a `1.0` compatibility promise.
+
 ## License
 
 The SDK is licensed under the Apache License, Version 2.0. See `LICENSE`.
