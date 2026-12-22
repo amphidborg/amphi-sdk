@@ -5,6 +5,23 @@
 #include <stdint.h>
 
 #define AMPHI_ABI_V1 1u
+#define AMPHI_LANGUAGE_HOST_V1 1u
+#define AMPHI_LANGUAGE_OP_BIND_SQL "bind_sql"
+#define AMPHI_LANGUAGE_OP_BIND_SQL_COMMAND "bind_sql_command"
+#define AMPHI_LANGUAGE_OP_CATALOG "catalog"
+#define AMPHI_LANGUAGE_OP_EXECUTE_SCALAR "execute_scalar"
+#define AMPHI_LANGUAGE_OP_EXECUTE_SQL "execute_sql"
+#define AMPHI_LANGUAGE_OP_EXECUTE_QUERY "execute_query"
+#define AMPHI_LANGUAGE_OP_EXECUTE_COMMAND "execute_command"
+#define AMPHI_LANGUAGE_OP_FUNCTION_SAVEPOINT "function_savepoint"
+#define AMPHI_LANGUAGE_OP_FUNCTION_RELEASE_SAVEPOINT "function_release_savepoint"
+#define AMPHI_LANGUAGE_OP_FUNCTION_ROLLBACK_SAVEPOINT "function_rollback_savepoint"
+#define AMPHI_LANGUAGE_OP_TRANSACTION "transaction"
+#define AMPHI_LANGUAGE_OP_START_INLINE "start_inline"
+#define AMPHI_LANGUAGE_OP_TRANSACTION_LEVEL "transaction_level"
+#define AMPHI_LANGUAGE_OP_RESOURCE "resource"
+#define AMPHI_LANGUAGE_OP_CHECK_CANCEL "check_cancel"
+#define AMPHI_LANGUAGE_OP_NOTICE "notice"
 typedef struct amphi_loader amphi_loader;
 typedef struct { char sqlstate[6]; char message[512]; } amphi_error;
 typedef enum { AMPHI_NULL, AMPHI_BOOL, AMPHI_INT8, AMPHI_FLOAT8, AMPHI_TEXT, AMPHI_BYTES, AMPHI_EXT } amphi_tag;
