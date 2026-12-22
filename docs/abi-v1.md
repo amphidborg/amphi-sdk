@@ -1,17 +1,18 @@
-# Amphi native ABI v1
+# Amphi native ABI 1.0
 
 This document is the compatibility policy for the public native extension ABI.
 
 ## Status
 
-ABI v1 is the current incubating contract. The SDK remains `0.x`; this document
-does not promise that the overall SDK is already a `1.0` release.
+ABI 1.0 is the fixed binary contract for the alpha and beta periods. The SDK
+crate may remain `0.x`; its package version is independent from the ABI version
+and does not weaken the ABI compatibility promise.
 
 The engine accepts a package only when its manifest requests an ABI version it
 knows. A package must export `amphi_abi_version()` and return
 `AMPHI_ABI_V1`/`ABI_V1`.
 
-## Rules for v1
+## Rules for ABI 1.0
 
 - The boundary is C ABI with `#[repr(C)]` Rust definitions mirrored by
   `include/amphi.h`.
@@ -25,7 +26,7 @@ knows. A package must export `amphi_abi_version()` and return
   extension may observe engine-assigned identities but cannot choose them.
 - A native panic or exception must not cross the C boundary. SDK helpers convert
   panics into an error return where the callback contract permits it.
-- v1 changes are additive only: new tail fields may be introduced behind the
+- ABI 1.0 changes are additive only: new tail fields may be introduced behind the
   `size` prefix, and new services use a separate versioned service name/version.
   Existing fields, callback signatures and meanings are frozen.
 - Removing a field, changing a field's meaning, changing a callback signature,
@@ -40,5 +41,6 @@ Every SDK change must keep all of the following green:
 3. the engine's native loader tests against a real package;
 4. at least one public extension compiled without the core source tree.
 
-The SDK is not promoted to `1.0` until these checks have run against a release
-candidate and the deprecation policy is approved.
+The ABI remains `1.0` throughout alpha and beta. A breaking change requires
+ABI 2.0 and an explicit migration decision. The SDK crate's own `1.0` release
+and crates.io publication remain separate distribution decisions.
