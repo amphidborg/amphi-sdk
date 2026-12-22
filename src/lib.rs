@@ -1455,4 +1455,14 @@ mod tests {
         assert_eq!(slugify_abi::DEFINITION.arg_count, 1);
         assert_eq!(slugify_abi::DEFINITION.return_type, 25);
     }
+
+    #[test]
+    fn language_host_v1_exposes_the_stable_operation_vocabulary() {
+        assert_eq!(LANGUAGE_HOST_V1, 1);
+        assert_eq!(language_host::BIND_SQL, "bind_sql");
+        assert_eq!(language_host::CATALOG, "catalog");
+        assert_eq!(language_host::EXECUTE_QUERY, "execute_query");
+        assert_eq!(language_host::TRANSACTION, "transaction");
+        assert_eq!(language_host::CHECK_CANCEL, "check_cancel");
+    }
 }
