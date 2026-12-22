@@ -11,6 +11,7 @@ source tree. The engine supplies the ABI host table at load time.
 - ABI v1 data structures and version constants;
 - safe helpers and macros for native extension entry points;
 - provider, command, hook, type and language descriptors;
+- `LanguageHostService` v1 operation constants and JSON request helper;
 - the public C header in `include/amphi.h`.
 
 The SDK does not contain the engine, catalog implementation, executor, or any

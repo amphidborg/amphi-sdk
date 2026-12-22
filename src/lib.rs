@@ -12,6 +12,8 @@ use std::os::raw::{c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub const ABI_V1: u32 = 1;
+/// Version of the JSON request protocol carried by [`LanguageHostService`].
+pub const LANGUAGE_HOST_V1: u32 = 1;
 pub const NULL: u32 = 0;
 pub const BOOL: u32 = 1;
 pub const INT8: u32 = 2;
@@ -167,6 +169,29 @@ pub struct LanguageHostService {
     pub size: u32,
     pub version: u32,
     pub call: Option<LanguageHostCallFn>,
+}
+
+/// Stable operation names for the v1 procedural-language host service.
+///
+/// Requests remain JSON so a language package can be implemented in any language supported by
+/// the native ABI. These constants keep the operation vocabulary in the public SDK instead of
+/// making each extension duplicate string literals.
+pub mod language_host {
+    pub const BIND_SQL: &str = "bind_sql";
+    pub const BIND_SQL_COMMAND: &str = "bind_sql_command";
+    pub const CATALOG: &str = "catalog";
+    pub const EXECUTE_SCALAR: &str = "execute_scalar";
+    pub const EXECUTE_QUERY: &str = "execute_query";
+    pub const EXECUTE_COMMAND: &str = "execute_command";
+    pub const FUNCTION_SAVEPOINT: &str = "function_savepoint";
+    pub const FUNCTION_RELEASE_SAVEPOINT: &str = "function_release_savepoint";
+    pub const FUNCTION_ROLLBACK_SAVEPOINT: &str = "function_rollback_savepoint";
+    pub const TRANSACTION: &str = "transaction";
+    pub const START_INLINE: &str = "start_inline";
+    pub const TRANSACTION_LEVEL: &str = "transaction_level";
+    pub const RESOURCE: &str = "resource";
+    pub const CHECK_CANCEL: &str = "check_cancel";
+    pub const NOTICE: &str = "notice";
 }
 
 pub unsafe fn command_host_call(
@@ -1408,7 +1433,7 @@ pub mod prelude {
         ProviderOption, ProviderRelation,
         ProviderValue, TypeCompareFn, TypeDefinition, TypeInputFn, TypeRecvFn, TypeValueFn,
     };
-    pub use crate::{command_host_call, command_host_json, invoke_external, language_host_json, register_command, register_commands, register_language, register_providers, register_type, CommandContext, CommandDefinition, CommandFn, CommandHostRequest, CommandHostService, DOC, EXT, ExternalInvokeRequest, ExternalInvokeService, LanguageCallScalarFn, LanguageCompileScalarFn, LanguageCallTableFn, LanguageCompileTableFn, LanguageOpenTableFn, LanguageNextTableFn, LanguageFreeCursorFn, LanguageCallProcedureFn, LanguageCompileProcedureFn, LanguageCallTriggerFn, LanguageCompileTriggerFn, LanguageCallInlineFn, LanguageCompileInlineFn, LanguageDefinition, LanguageFreeProgramFn, LanguageHostRequest, LanguageHostService, LanguageValidateFn};
+    pub use crate::{command_host_call, command_host_json, invoke_external, language_host, language_host_json, register_command, register_commands, register_language, register_providers, register_type, CommandContext, CommandDefinition, CommandFn, CommandHostRequest, CommandHostService, DOC, EXT, ExternalInvokeRequest, ExternalInvokeService, LanguageCallScalarFn, LanguageCompileScalarFn, LanguageCallTableFn, LanguageCompileTableFn, LanguageOpenTableFn, LanguageNextTableFn, LanguageFreeCursorFn, LanguageCallProcedureFn, LanguageCompileProcedureFn, LanguageCallTriggerFn, LanguageCompileTriggerFn, LanguageCallInlineFn, LanguageCompileInlineFn, LanguageDefinition, LanguageFreeProgramFn, LanguageHostRequest, LanguageHostService, LanguageValidateFn, LANGUAGE_HOST_V1};
 }
 
 #[cfg(test)]
