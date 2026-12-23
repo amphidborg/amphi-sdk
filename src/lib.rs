@@ -14,6 +14,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 pub const ABI_V1: u32 = 1;
 /// Version of the JSON request protocol carried by [`LanguageHostService`].
 pub const LANGUAGE_HOST_V1: u32 = 1;
+/// Version of the JSON request protocol carried by [`FunctionHostService`].
+pub const FUNCTION_HOST_V1: u32 = 1;
 pub const NULL: u32 = 0;
 pub const BOOL: u32 = 1;
 pub const INT8: u32 = 2;
@@ -66,12 +68,8 @@ pub struct CommandContext {
     pub explicit_transaction: u8,
 }
 
-pub type CommandFn = extern "C" fn(
-    *const CommandContext,
-    Buffer,
-    *mut ErrorBuffer,
-    *mut c_void,
-) -> c_int;
+pub type CommandFn =
+    extern "C" fn(*const CommandContext, Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -95,11 +93,8 @@ pub struct CommandHostRequest {
     pub request: Buffer,
 }
 
-pub type CommandHostCallFn = extern "C" fn(
-    *const CommandHostRequest,
-    *mut Buffer,
-    *mut ErrorBuffer,
-) -> c_int;
+pub type CommandHostCallFn =
+    extern "C" fn(*const CommandHostRequest, *mut Buffer, *mut ErrorBuffer) -> c_int;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -110,19 +105,32 @@ pub struct CommandHostService {
 }
 
 pub type LanguageValidateFn = extern "C" fn(Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
-pub type LanguageCompileScalarFn = extern "C" fn(Buffer, *mut *mut c_void, *mut ErrorBuffer, *mut c_void) -> c_int;
-pub type LanguageCallScalarFn = extern "C" fn(*mut c_void, Buffer, *mut Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
+pub type LanguageCompileScalarFn =
+    extern "C" fn(Buffer, *mut *mut c_void, *mut ErrorBuffer, *mut c_void) -> c_int;
+pub type LanguageCallScalarFn =
+    extern "C" fn(*mut c_void, Buffer, *mut Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
 pub type LanguageCompileTableFn = LanguageCompileScalarFn;
 pub type LanguageCallTableFn = LanguageCallScalarFn;
-pub type LanguageOpenTableFn = extern "C" fn(*mut c_void, Buffer, *mut *mut c_void, *mut ErrorBuffer, *mut c_void) -> c_int;
-pub type LanguageNextTableFn = extern "C" fn(*mut c_void, *mut Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
+pub type LanguageOpenTableFn =
+    extern "C" fn(*mut c_void, Buffer, *mut *mut c_void, *mut ErrorBuffer, *mut c_void) -> c_int;
+pub type LanguageNextTableFn =
+    extern "C" fn(*mut c_void, *mut Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
 pub type LanguageFreeCursorFn = extern "C" fn(*mut c_void, *mut c_void);
 pub type LanguageCompileProcedureFn = LanguageCompileScalarFn;
 pub type LanguageCallProcedureFn = LanguageCallScalarFn;
 pub type LanguageCompileTriggerFn = LanguageCompileScalarFn;
-pub type LanguageCallTriggerFn = extern "C" fn(*mut c_void, Buffer, Buffer, Buffer, *mut Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
+pub type LanguageCallTriggerFn = extern "C" fn(
+    *mut c_void,
+    Buffer,
+    Buffer,
+    Buffer,
+    *mut Buffer,
+    *mut ErrorBuffer,
+    *mut c_void,
+) -> c_int;
 pub type LanguageCompileInlineFn = LanguageCompileScalarFn;
-pub type LanguageCallInlineFn = extern "C" fn(*mut c_void, *mut Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
+pub type LanguageCallInlineFn =
+    extern "C" fn(*mut c_void, *mut Buffer, *mut ErrorBuffer, *mut c_void) -> c_int;
 pub type LanguageFreeProgramFn = extern "C" fn(*mut c_void, *mut c_void);
 
 #[repr(C)]
@@ -161,7 +169,8 @@ pub struct LanguageHostRequest {
     pub request: Buffer,
 }
 
-pub type LanguageHostCallFn = extern "C" fn(*const LanguageHostRequest, *mut Buffer, *mut ErrorBuffer) -> c_int;
+pub type LanguageHostCallFn =
+    extern "C" fn(*const LanguageHostRequest, *mut Buffer, *mut ErrorBuffer) -> c_int;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -169,6 +178,84 @@ pub struct LanguageHostService {
     pub size: u32,
     pub version: u32,
     pub call: Option<LanguageHostCallFn>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FunctionHostRequest {
+    pub operation: Buffer,
+    pub request: Buffer,
+}
+
+pub type FunctionHostCallFn =
+    extern "C" fn(*const FunctionHostRequest, *mut Buffer, *mut ErrorBuffer) -> c_int;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FunctionHostService {
+    pub size: u32,
+    pub version: u32,
+    pub call: Option<FunctionHostCallFn>,
+}
+
+pub fn function_host_json(
+    service: *const FunctionHostService,
+    operation: &str,
+    request: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    if service.is_null() {
+        return Err(Error::new(
+            "XX000",
+            "Amphi function host service is unavailable",
+        ));
+    }
+    // SAFETY: the host returns a versioned service for the duration of the extension process.
+    let service = unsafe { &*service };
+    let Some(call) = service.call else {
+        return Err(Error::new(
+            "XX000",
+            "Amphi function host service has no call operation",
+        ));
+    };
+    let request =
+        serde_json::to_vec(request).map_err(|error| Error::new("XX000", error.to_string()))?;
+    let mut output = Buffer {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+    let mut error = ErrorBuffer {
+        sqlstate: [0; 6],
+        message: [0; 512],
+    };
+    let status = call(
+        &FunctionHostRequest {
+            operation: Buffer {
+                ptr: operation.as_ptr(),
+                len: operation.len(),
+            },
+            request: Buffer {
+                ptr: request.as_ptr(),
+                len: request.len(),
+            },
+        },
+        &mut output,
+        &mut error,
+    );
+    if status != 0 {
+        return Err(Error::new(
+            error_text(&error.sqlstate),
+            error_text(&error.message),
+        ));
+    }
+    let bytes = if output.len == 0 {
+        &[][..]
+    } else if output.ptr.is_null() {
+        return Err(Error::new("XX000", "function host returned a null buffer"));
+    } else {
+        // SAFETY: the host borrows the response until this call returns.
+        unsafe { std::slice::from_raw_parts(output.ptr, output.len) }
+    };
+    serde_json::from_slice(bytes).map_err(|error| Error::new("XX000", error.to_string()))
 }
 
 /// Stable operation names for the v1 procedural-language host service.
@@ -220,27 +307,45 @@ pub fn command_host_json(
     let operation = operation.as_bytes();
     let request = serde_json::to_vec(request)
         .map_err(|_| Error::new("XX000", "could not encode native command host request"))?;
-    let mut output = Buffer { ptr: std::ptr::null(), len: 0 };
-    let mut error = ErrorBuffer { sqlstate: [0; 6], message: [0; 512] };
+    let mut output = Buffer {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+    let mut error = ErrorBuffer {
+        sqlstate: [0; 6],
+        message: [0; 512],
+    };
     let status = unsafe {
         command_host_call(
             service,
             &CommandHostRequest {
                 context,
-                operation: Buffer { ptr: operation.as_ptr(), len: operation.len() },
-                request: Buffer { ptr: request.as_ptr(), len: request.len() },
+                operation: Buffer {
+                    ptr: operation.as_ptr(),
+                    len: operation.len(),
+                },
+                request: Buffer {
+                    ptr: request.as_ptr(),
+                    len: request.len(),
+                },
             },
             &mut output,
             &mut error,
         )
     };
     if status != 0 {
-        return Err(Error::new(error_text(&error.sqlstate), error_text(&error.message)));
+        return Err(Error::new(
+            error_text(&error.sqlstate),
+            error_text(&error.message),
+        ));
     }
     let bytes = if output.len == 0 {
         Vec::new()
     } else if output.ptr.is_null() {
-        return Err(Error::new("XX000", "native command host returned a null buffer"));
+        return Err(Error::new(
+            "XX000",
+            "native command host returned a null buffer",
+        ));
     } else {
         // SAFETY: the host keeps the response borrowed until this call returns.
         unsafe { std::slice::from_raw_parts(output.ptr, output.len) }.to_vec()
@@ -251,7 +356,10 @@ pub fn command_host_json(
 
 fn error_text<const N: usize>(value: &[c_char; N]) -> String {
     let end = value.iter().position(|byte| *byte == 0).unwrap_or(N);
-    value[..end].iter().map(|byte| *byte as u8 as char).collect()
+    value[..end]
+        .iter()
+        .map(|byte| *byte as u8 as char)
+        .collect()
 }
 
 pub unsafe fn invoke_external(
@@ -300,13 +408,8 @@ pub struct ErrorBuffer {
     pub message: [c_char; 512],
 }
 
-pub type FunctionFn = unsafe extern "C" fn(
-    *const Value,
-    usize,
-    *mut Value,
-    *mut ErrorBuffer,
-    *mut c_void,
-) -> c_int;
+pub type FunctionFn =
+    unsafe extern "C" fn(*const Value, usize, *mut Value, *mut ErrorBuffer, *mut c_void) -> c_int;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -324,19 +427,10 @@ pub struct FunctionDefinition {
     pub return_type_name: *const c_char,
 }
 
-pub type TypeValueFn = unsafe extern "C" fn(
-    *const Value,
-    *mut Value,
-    *mut ErrorBuffer,
-    *mut c_void,
-) -> c_int;
-pub type TypeInputFn = unsafe extern "C" fn(
-    *const u8,
-    usize,
-    *mut Value,
-    *mut ErrorBuffer,
-    *mut c_void,
-) -> c_int;
+pub type TypeValueFn =
+    unsafe extern "C" fn(*const Value, *mut Value, *mut ErrorBuffer, *mut c_void) -> c_int;
+pub type TypeInputFn =
+    unsafe extern "C" fn(*const u8, usize, *mut Value, *mut ErrorBuffer, *mut c_void) -> c_int;
 pub type TypeRecvFn = TypeInputFn;
 pub type TypeCompareFn = unsafe extern "C" fn(
     *const Value,
@@ -387,7 +481,8 @@ pub struct Host {
     pub register_function: Option<extern "C" fn(*mut Loader, *const FunctionDefinition) -> c_int>,
     pub register_operator: Option<extern "C" fn(*mut Loader, *const OperatorDefinition) -> c_int>,
     pub get_service: Option<extern "C" fn(*const c_char, u32) -> *const c_void>,
-    pub register_hook: Option<extern "C" fn(*mut Loader, *const c_char, u32, HookFn, *mut c_void) -> c_int>,
+    pub register_hook:
+        Option<extern "C" fn(*mut Loader, *const c_char, u32, HookFn, *mut c_void) -> c_int>,
     pub register_provider: Option<extern "C" fn(*mut Loader, *const ProviderDefinition) -> c_int>,
     pub register_command: Option<extern "C" fn(*mut Loader, *const CommandDefinition) -> c_int>,
     pub register_language: Option<extern "C" fn(*mut Loader, *const LanguageDefinition) -> c_int>,
@@ -478,19 +573,21 @@ pub struct ProviderExportRequest {
     pub idempotency_key: Buffer,
 }
 
-pub type ProviderValidateFn = extern "C" fn(*const ProviderOption, usize, *mut ErrorBuffer) -> c_int;
-pub type ProviderOpenFn = extern "C" fn(*const ProviderRelation, *mut *mut c_void, *mut ErrorBuffer) -> c_int;
-pub type ProviderNextBatchFn = extern "C" fn(*mut c_void, usize, *mut ProviderBatch, *mut ErrorBuffer) -> c_int;
+pub type ProviderValidateFn =
+    extern "C" fn(*const ProviderOption, usize, *mut ErrorBuffer) -> c_int;
+pub type ProviderOpenFn =
+    extern "C" fn(*const ProviderRelation, *mut *mut c_void, *mut ErrorBuffer) -> c_int;
+pub type ProviderNextBatchFn =
+    extern "C" fn(*mut c_void, usize, *mut ProviderBatch, *mut ErrorBuffer) -> c_int;
 pub type ProviderCloseFn = extern "C" fn(*mut c_void);
-pub type ProviderOpenExportFn = extern "C" fn(*const ProviderExportRequest, *mut *mut c_void, *mut ErrorBuffer) -> c_int;
-pub type ProviderWriteExportFn = extern "C" fn(*mut c_void, *const ProviderBatch, *mut ErrorBuffer) -> c_int;
+pub type ProviderOpenExportFn =
+    extern "C" fn(*const ProviderExportRequest, *mut *mut c_void, *mut ErrorBuffer) -> c_int;
+pub type ProviderWriteExportFn =
+    extern "C" fn(*mut c_void, *const ProviderBatch, *mut ErrorBuffer) -> c_int;
 pub type ProviderProgressFn = extern "C" fn(*mut c_void, *mut u64, *mut u64, *mut u8) -> c_int;
 pub type ProviderFinishExportFn = extern "C" fn(*mut c_void, *mut ErrorBuffer) -> c_int;
-pub type ProviderInvokeFn = extern "C" fn(
-    *const ProviderInvokeRequest,
-    *mut Buffer,
-    *mut ErrorBuffer,
-) -> c_int;
+pub type ProviderInvokeFn =
+    extern "C" fn(*const ProviderInvokeRequest, *mut Buffer, *mut ErrorBuffer) -> c_int;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -558,7 +655,12 @@ pub fn provider_options(ptr: *const ProviderOption, count: usize) -> Vec<(String
     let options = unsafe { std::slice::from_raw_parts(ptr, count) };
     options
         .iter()
-        .map(|option| (provider_buffer_string(&option.name), provider_buffer_string(&option.value)))
+        .map(|option| {
+            (
+                provider_buffer_string(&option.name),
+                provider_buffer_string(&option.value),
+            )
+        })
         .collect()
 }
 
@@ -587,7 +689,9 @@ pub fn provider_set_handle(output: *mut *mut c_void, state: *mut c_void) -> bool
         return false;
     }
     // SAFETY: the host provided a valid output pointer for the callback duration.
-    unsafe { *output = state; }
+    unsafe {
+        *output = state;
+    }
     true
 }
 
@@ -596,7 +700,12 @@ pub fn provider_write_batch(output: *mut ProviderBatch, bytes: &[u8]) -> bool {
         return false;
     }
     // SAFETY: the host consumes this borrowed buffer before the next callback.
-    unsafe { *output = ProviderBatch { ptr: bytes.as_ptr(), len: bytes.len() }; }
+    unsafe {
+        *output = ProviderBatch {
+            ptr: bytes.as_ptr(),
+            len: bytes.len(),
+        };
+    }
     true
 }
 
@@ -651,13 +760,28 @@ fn encode_provider_value(output: &mut Vec<u8>, value: &ProviderValue) {
     match value {
         ProviderValue::Null => output.push(0),
         ProviderValue::Bool(value) => output.extend([1, u8::from(*value)]),
-        ProviderValue::Int2(value) => { output.push(2); output.extend(value.to_be_bytes()); }
-        ProviderValue::Int4(value) => { output.push(3); output.extend(value.to_be_bytes()); }
-        ProviderValue::Int8(value) => { output.push(4); output.extend(value.to_be_bytes()); }
-        ProviderValue::Float8(value) => { output.push(5); output.extend(value.to_bits().to_be_bytes()); }
+        ProviderValue::Int2(value) => {
+            output.push(2);
+            output.extend(value.to_be_bytes());
+        }
+        ProviderValue::Int4(value) => {
+            output.push(3);
+            output.extend(value.to_be_bytes());
+        }
+        ProviderValue::Int8(value) => {
+            output.push(4);
+            output.extend(value.to_be_bytes());
+        }
+        ProviderValue::Float8(value) => {
+            output.push(5);
+            output.extend(value.to_bits().to_be_bytes());
+        }
         ProviderValue::Text(value) => encode_provider_bytes(output, 6, value.as_bytes()),
         ProviderValue::Bytes(value) => encode_provider_bytes(output, 7, value),
-        ProviderValue::Uuid(value) => { output.push(8); output.extend(value); }
+        ProviderValue::Uuid(value) => {
+            output.push(8);
+            output.extend(value);
+        }
         ProviderValue::Numeric(value) => encode_provider_bytes(output, 9, value.as_bytes()),
         ProviderValue::Json(value) => encode_provider_bytes(output, 10, value.as_bytes()),
     }
@@ -677,7 +801,10 @@ pub struct Error {
 
 impl Error {
     pub fn new(sqlstate: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { sqlstate: sqlstate.into(), message: message.into() }
+        Self {
+            sqlstate: sqlstate.into(),
+            message: message.into(),
+        }
     }
 }
 
@@ -722,9 +849,62 @@ impl AbiValue for String {
         RETURN_BUFFER.with(|slot| {
             let mut slot = slot.borrow_mut();
             *slot = self.into_bytes();
-            let buffer = Buffer { ptr: slot.as_ptr(), len: slot.len() };
+            let buffer = Buffer {
+                ptr: slot.as_ptr(),
+                len: slot.len(),
+            };
             // The engine copies the returned borrowed buffer before this callback returns.
-            *output = Value { tag: Self::TAG, type_oid: Self::TYPE_OID, value: ValueUnion { buffer } };
+            *output = Value {
+                tag: Self::TAG,
+                type_oid: Self::TYPE_OID,
+                value: ValueUnion { buffer },
+            };
+        });
+        Ok(())
+    }
+}
+
+/// JSON-backed Amphi `doc` value. The engine owns the borrowed JSON buffer for the callback
+/// duration and copies the encoded result before returning.
+pub type Doc = serde_json::Value;
+
+impl AbiValue for serde_json::Value {
+    const TAG: u32 = DOC;
+    const TYPE_OID: u32 = 3802;
+
+    fn decode(value: &Value) -> Result<Self> {
+        if value.tag != Self::TAG || value.type_oid != Self::TYPE_OID {
+            return Err(Error::new("42804", "expected doc argument"));
+        }
+        let buffer = unsafe { value.value.buffer };
+        if buffer.ptr.is_null() && buffer.len != 0 {
+            return Err(Error::new("XX000", "doc argument has a null buffer"));
+        }
+        let bytes = if buffer.len == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(buffer.ptr, buffer.len) }
+        };
+        serde_json::from_slice(bytes)
+            .map_err(|_| Error::new("22023", "doc argument is not valid JSON"))
+    }
+
+    fn encode(self, output: &mut Value) -> Result<()> {
+        let bytes = serde_json::to_vec(&self)
+            .map_err(|_| Error::new("22023", "doc result is not valid JSON"))?;
+        RETURN_BUFFER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            *slot = bytes;
+            *output = Value {
+                tag: Self::TAG,
+                type_oid: Self::TYPE_OID,
+                value: ValueUnion {
+                    buffer: Buffer {
+                        ptr: slot.as_ptr(),
+                        len: slot.len(),
+                    },
+                },
+            };
         });
         Ok(())
     }
@@ -747,7 +927,11 @@ impl AbiValue for i64 {
     }
 
     fn encode(self, output: &mut Value) -> Result<()> {
-        *output = Value { tag: Self::TAG, type_oid: Self::TYPE_OID, value: ValueUnion { int8: self } };
+        *output = Value {
+            tag: Self::TAG,
+            type_oid: Self::TYPE_OID,
+            value: ValueUnion { int8: self },
+        };
         Ok(())
     }
 }
@@ -765,7 +949,11 @@ impl AbiValue for f64 {
     }
 
     fn encode(self, output: &mut Value) -> Result<()> {
-        *output = Value { tag: Self::TAG, type_oid: Self::TYPE_OID, value: ValueUnion { float8: self } };
+        *output = Value {
+            tag: Self::TAG,
+            type_oid: Self::TYPE_OID,
+            value: ValueUnion { float8: self },
+        };
         Ok(())
     }
 }
@@ -783,7 +971,13 @@ impl AbiValue for bool {
     }
 
     fn encode(self, output: &mut Value) -> Result<()> {
-        *output = Value { tag: Self::TAG, type_oid: Self::TYPE_OID, value: ValueUnion { boolean: i32::from(self) } };
+        *output = Value {
+            tag: Self::TAG,
+            type_oid: Self::TYPE_OID,
+            value: ValueUnion {
+                boolean: i32::from(self),
+            },
+        };
         Ok(())
     }
 }
@@ -798,7 +992,10 @@ pub fn decode_arg<T: AbiValue>(args: *const Value, nargs: usize, index: usize) -
 
 pub fn encode_result<T: AbiValue>(value: T, output: *mut Value) -> Result<()> {
     if output.is_null() {
-        return Err(Error::new("XX000", "native callback returned without an output value"));
+        return Err(Error::new(
+            "XX000",
+            "native callback returned without an output value",
+        ));
     }
     // SAFETY: the host provides a valid result pointer for the callback duration.
     value.encode(unsafe { &mut *output })
@@ -812,21 +1009,35 @@ pub fn write_error(error: *mut ErrorBuffer, value: &Error) {
     let error = unsafe { &mut *error };
     error.sqlstate = [0; 6];
     error.message = [0; 512];
-    for (slot, byte) in error.sqlstate.iter_mut().zip(value.sqlstate.bytes().take(5)) {
+    for (slot, byte) in error
+        .sqlstate
+        .iter_mut()
+        .zip(value.sqlstate.bytes().take(5))
+    {
         *slot = byte as c_char;
     }
-    for (slot, byte) in error.message.iter_mut().zip(value.message.bytes().take(511)) {
+    for (slot, byte) in error
+        .message
+        .iter_mut()
+        .zip(value.message.bytes().take(511))
+    {
         *slot = byte as c_char;
     }
 }
 
-pub fn register_functions(host: *const Host, loader: *mut Loader, definitions: &[FunctionDefinition]) -> c_int {
+pub fn register_functions(
+    host: *const Host,
+    loader: *mut Loader,
+    definitions: &[FunctionDefinition],
+) -> c_int {
     if host.is_null() {
         return -1;
     }
     // SAFETY: the engine owns a valid host table for the duration of initialization.
     let host = unsafe { &*host };
-    let Some(register) = host.register_function else { return -1 };
+    let Some(register) = host.register_function else {
+        return -1;
+    };
     for definition in definitions {
         if register(loader, definition) != 0 {
             return -1;
@@ -835,13 +1046,19 @@ pub fn register_functions(host: *const Host, loader: *mut Loader, definitions: &
     0
 }
 
-pub fn register_type(host: *const Host, loader: *mut Loader, definition: &'static TypeDefinition) -> c_int {
+pub fn register_type(
+    host: *const Host,
+    loader: *mut Loader,
+    definition: &'static TypeDefinition,
+) -> c_int {
     if host.is_null() {
         return -1;
     }
     // SAFETY: the engine owns a valid host table for the duration of initialization.
     let host = unsafe { &*host };
-    let Some(register) = host.register_type else { return -1 };
+    let Some(register) = host.register_type else {
+        return -1;
+    };
     register(loader, definition)
 }
 
@@ -855,7 +1072,9 @@ pub fn register_providers(
     }
     // SAFETY: the engine owns a valid host table for the duration of initialization.
     let host = unsafe { &*host };
-    let Some(register) = host.register_provider else { return -1 };
+    let Some(register) = host.register_provider else {
+        return -1;
+    };
     for provider in providers {
         if register(loader, *provider) != 0 {
             return -1;
@@ -874,7 +1093,9 @@ pub fn register_command(
     }
     // SAFETY: the engine owns a valid host table for the duration of initialization.
     let host = unsafe { &*host };
-    let Some(register) = host.register_command else { return -1 };
+    let Some(register) = host.register_command else {
+        return -1;
+    };
     register(loader, definition)
 }
 
@@ -888,7 +1109,9 @@ pub fn register_language(
     }
     // SAFETY: the engine owns a valid host table for the duration of initialization.
     let host = unsafe { &*host };
-    let Some(register) = host.register_language else { return -1 };
+    let Some(register) = host.register_language else {
+        return -1;
+    };
     register(loader, definition)
 }
 
@@ -898,25 +1121,54 @@ pub fn language_host_json(
     request: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     if service.is_null() {
-        return Err(Error::new("XX000", "Amphi language host service is unavailable"));
+        return Err(Error::new(
+            "XX000",
+            "Amphi language host service is unavailable",
+        ));
     }
     // SAFETY: the host returns a versioned service for the duration of the extension process.
     let service = unsafe { &*service };
     let Some(call) = service.call else {
-        return Err(Error::new("XX000", "Amphi language host service has no call operation"));
+        return Err(Error::new(
+            "XX000",
+            "Amphi language host service has no call operation",
+        ));
     };
-    let request = serde_json::to_vec(request).map_err(|error| Error::new("XX000", error.to_string()))?;
-    let mut output = Buffer { ptr: std::ptr::null(), len: 0 };
-    let mut error = ErrorBuffer { sqlstate: [0; 6], message: [0; 512] };
+    let request =
+        serde_json::to_vec(request).map_err(|error| Error::new("XX000", error.to_string()))?;
+    let mut output = Buffer {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+    let mut error = ErrorBuffer {
+        sqlstate: [0; 6],
+        message: [0; 512],
+    };
     let status = call(
-        &LanguageHostRequest { operation: Buffer { ptr: operation.as_ptr(), len: operation.len() }, request: Buffer { ptr: request.as_ptr(), len: request.len() } },
+        &LanguageHostRequest {
+            operation: Buffer {
+                ptr: operation.as_ptr(),
+                len: operation.len(),
+            },
+            request: Buffer {
+                ptr: request.as_ptr(),
+                len: request.len(),
+            },
+        },
         &mut output,
         &mut error,
     );
     if status != 0 {
-        return Err(Error::new(language_error_text(&error.sqlstate), language_error_text(&error.message)));
+        return Err(Error::new(
+            language_error_text(&error.sqlstate),
+            language_error_text(&error.message),
+        ));
     }
-    let bytes = if output.len == 0 { &[][..] } else if output.ptr.is_null() { return Err(Error::new("XX000", "language host returned a null buffer")); } else {
+    let bytes = if output.len == 0 {
+        &[][..]
+    } else if output.ptr.is_null() {
+        return Err(Error::new("XX000", "language host returned a null buffer"));
+    } else {
         // SAFETY: the host borrows the response until this call returns.
         unsafe { std::slice::from_raw_parts(output.ptr, output.len) }
     };
@@ -925,7 +1177,10 @@ pub fn language_host_json(
 
 fn language_error_text<const N: usize>(value: &[c_char; N]) -> String {
     let length = value.iter().position(|byte| *byte == 0).unwrap_or(N);
-    value[..length].iter().map(|byte| *byte as u8 as char).collect()
+    value[..length]
+        .iter()
+        .map(|byte| *byte as u8 as char)
+        .collect()
 }
 
 pub fn register_commands(
@@ -938,7 +1193,9 @@ pub fn register_commands(
     }
     // SAFETY: the engine owns a valid host table for the duration of initialization.
     let host = unsafe { &*host };
-    let Some(register) = host.register_command else { return -1 };
+    let Some(register) = host.register_command else {
+        return -1;
+    };
     for command in commands {
         if register(loader, *command) != 0 {
             return -1;
@@ -1227,12 +1484,25 @@ macro_rules! amphi_language_table_cursor {
             pub static NAME: &[u8] = concat!($name, "\0").as_bytes();
             pub static DEFINITION: $crate::LanguageDefinition = $crate::LanguageDefinition {
                 size: ::std::mem::size_of::<$crate::LanguageDefinition>() as u32,
-                name: NAME.as_ptr().cast(), name_len: (NAME.len() - 1) as u32,
-                api_major: $api_major, api_minor: $api_minor, validate: Some($validate),
-                compile_scalar: None, call_scalar: None, compile_table: Some($compile), call_table: None,
-                open_table: Some($open), next_table: Some($next), free_cursor: Some($free_cursor),
-                compile_procedure: None, call_procedure: None, compile_trigger: None, call_trigger: None,
-                compile_inline: None, call_inline: None, free_program: Some($free_program),
+                name: NAME.as_ptr().cast(),
+                name_len: (NAME.len() - 1) as u32,
+                api_major: $api_major,
+                api_minor: $api_minor,
+                validate: Some($validate),
+                compile_scalar: None,
+                call_scalar: None,
+                compile_table: Some($compile),
+                call_table: None,
+                open_table: Some($open),
+                next_table: Some($next),
+                free_cursor: Some($free_cursor),
+                compile_procedure: None,
+                call_procedure: None,
+                compile_trigger: None,
+                call_trigger: None,
+                compile_inline: None,
+                call_inline: None,
+                free_program: Some($free_program),
                 state: ::std::ptr::null_mut(),
             };
         }
@@ -1280,13 +1550,25 @@ macro_rules! amphi_language_trigger {
             pub static NAME: &[u8] = concat!($name, "\0").as_bytes();
             pub static DEFINITION: $crate::LanguageDefinition = $crate::LanguageDefinition {
                 size: ::std::mem::size_of::<$crate::LanguageDefinition>() as u32,
-                name: NAME.as_ptr().cast(), name_len: (NAME.len() - 1) as u32,
-                api_major: $api_major, api_minor: $api_minor, validate: Some($validate),
-                compile_scalar: None, call_scalar: None, compile_table: None, call_table: None,
-                open_table: None, next_table: None, free_cursor: None,
-                compile_procedure: None, call_procedure: None,
-                compile_trigger: Some($compile), call_trigger: Some($call),
-                compile_inline: None, call_inline: None, free_program: Some($free),
+                name: NAME.as_ptr().cast(),
+                name_len: (NAME.len() - 1) as u32,
+                api_major: $api_major,
+                api_minor: $api_minor,
+                validate: Some($validate),
+                compile_scalar: None,
+                call_scalar: None,
+                compile_table: None,
+                call_table: None,
+                open_table: None,
+                next_table: None,
+                free_cursor: None,
+                compile_procedure: None,
+                call_procedure: None,
+                compile_trigger: Some($compile),
+                call_trigger: Some($call),
+                compile_inline: None,
+                call_inline: None,
+                free_program: Some($free),
                 state: ::std::ptr::null_mut(),
             };
         }
@@ -1301,12 +1583,25 @@ macro_rules! amphi_language_inline {
             pub static NAME: &[u8] = concat!($name, "\0").as_bytes();
             pub static DEFINITION: $crate::LanguageDefinition = $crate::LanguageDefinition {
                 size: ::std::mem::size_of::<$crate::LanguageDefinition>() as u32,
-                name: NAME.as_ptr().cast(), name_len: (NAME.len() - 1) as u32,
-                api_major: $api_major, api_minor: $api_minor, validate: Some($validate),
-                compile_scalar: None, call_scalar: None, compile_table: None, call_table: None,
-                open_table: None, next_table: None, free_cursor: None,
-                compile_procedure: None, call_procedure: None, compile_trigger: None, call_trigger: None,
-                compile_inline: Some($compile), call_inline: Some($call), free_program: Some($free),
+                name: NAME.as_ptr().cast(),
+                name_len: (NAME.len() - 1) as u32,
+                api_major: $api_major,
+                api_minor: $api_minor,
+                validate: Some($validate),
+                compile_scalar: None,
+                call_scalar: None,
+                compile_table: None,
+                call_table: None,
+                open_table: None,
+                next_table: None,
+                free_cursor: None,
+                compile_procedure: None,
+                call_procedure: None,
+                compile_trigger: None,
+                call_trigger: None,
+                compile_inline: Some($compile),
+                call_inline: Some($call),
+                free_program: Some($free),
                 state: ::std::ptr::null_mut(),
             };
         }
@@ -1323,9 +1618,18 @@ pub fn register_hooks(
     }
     // SAFETY: the engine owns a valid host table for the duration of initialization.
     let host = unsafe { &*host };
-    let Some(register) = host.register_hook else { return -1 };
+    let Some(register) = host.register_hook else {
+        return -1;
+    };
     for (name, version, callback) in hooks {
-        if register(loader, name.as_ptr().cast(), *version, *callback, std::ptr::null_mut()) != 0 {
+        if register(
+            loader,
+            name.as_ptr().cast(),
+            *version,
+            *callback,
+            std::ptr::null_mut(),
+        ) != 0
+        {
             return -1;
         }
     }
@@ -1365,7 +1669,11 @@ pub mod testing {
     }
 
     impl Host {
-        pub fn new() -> Self { Self { functions: BTreeMap::new() } }
+        pub fn new() -> Self {
+            Self {
+                functions: BTreeMap::new(),
+            }
+        }
 
         pub fn with_functions(definitions: &[&'static FunctionDefinition]) -> Self {
             let mut host = Self::new();
@@ -1388,62 +1696,98 @@ pub mod testing {
             let argument = Value {
                 tag: TEXT,
                 type_oid: 25,
-                value: ValueUnion { buffer: Buffer { ptr: bytes.as_ptr(), len: bytes.len() } },
+                value: ValueUnion {
+                    buffer: Buffer {
+                        ptr: bytes.as_ptr(),
+                        len: bytes.len(),
+                    },
+                },
             };
-            let mut output = Value { tag: NULL, type_oid: 0, value: ValueUnion { int8: 0 } };
-            let mut error = ErrorBuffer { sqlstate: [0; 6], message: [0; 512] };
+            let mut output = Value {
+                tag: NULL,
+                type_oid: 0,
+                value: ValueUnion { int8: 0 },
+            };
+            let mut error = ErrorBuffer {
+                sqlstate: [0; 6],
+                message: [0; 512],
+            };
             let status = unsafe {
-                (definition.call)(
-                    &argument,
-                    1,
-                    &mut output,
-                    &mut error,
-                    std::ptr::null_mut(),
-                )
+                (definition.call)(&argument, 1, &mut output, &mut error, std::ptr::null_mut())
             };
             if status != 0 {
-                return Err(Error::new(c_string(&error.sqlstate), c_string(&error.message)));
+                return Err(Error::new(
+                    c_string(&error.sqlstate),
+                    c_string(&error.message),
+                ));
             }
             String::decode(&output)
         }
     }
 
     impl Default for Host {
-        fn default() -> Self { Self::new() }
+        fn default() -> Self {
+            Self::new()
+        }
     }
 
     fn c_string<const N: usize>(bytes: &[c_char; N]) -> String {
         let length = bytes.iter().position(|byte| *byte == 0).unwrap_or(N);
-        bytes[..length].iter().map(|byte| *byte as u8 as char).collect()
+        bytes[..length]
+            .iter()
+            .map(|byte| *byte as u8 as char)
+            .collect()
     }
 }
 
 pub mod prelude {
-    pub use crate::{amphi_command, amphi_extension, amphi_function, amphi_hook, amphi_language, amphi_language_scalar, amphi_language_table, amphi_language_table_cursor, amphi_language_procedure, amphi_language_trigger, amphi_language_inline, amphi_operator, amphi_provider, amphi_type};
     pub use crate::{
-        catch_function, decode_arg, encode_result, register_functions, write_error, AbiValue,
-        Buffer, Bool, Bytes, Error, ErrorBuffer, Float8, FunctionDefinition, FunctionFn, Host,
-        Int8, Loader, Result, Text, Value, ValueUnion, ABI_V1, BOOL, BYTES, FLOAT8, TEXT,
+        ABI_V1, AbiValue, BOOL, BYTES, Bool, Buffer, Bytes, DOC, Doc, Error, ErrorBuffer, FLOAT8,
+        Float8, FunctionDefinition, FunctionFn, Host, Int8, Loader, Result, TEXT, Text, Value,
+        ValueUnion, catch_function, decode_arg, encode_result, register_functions, write_error,
     };
     pub use crate::{
-        encode_provider_batch, provider_buffer, provider_buffer_string, provider_options, provider_relation,
-        provider_relation_columns, provider_set_error, provider_set_handle, provider_state_drop,
-        provider_state_mut, provider_state_new, provider_write_batch, ProviderBatch,
-        ProviderColumn, ProviderDefinition, ProviderExportRequest, ProviderInvokeRequest,
-        ProviderNextBatchFn,
-        ProviderOption, ProviderRelation,
+        CommandContext, CommandDefinition, CommandFn, CommandHostRequest, CommandHostService, EXT,
+        ExternalInvokeRequest, ExternalInvokeService, FUNCTION_HOST_V1, FunctionHostRequest,
+        FunctionHostService, LANGUAGE_HOST_V1, LanguageCallInlineFn, LanguageCallProcedureFn,
+        LanguageCallScalarFn, LanguageCallTableFn, LanguageCallTriggerFn, LanguageCompileInlineFn,
+        LanguageCompileProcedureFn, LanguageCompileScalarFn, LanguageCompileTableFn,
+        LanguageCompileTriggerFn, LanguageDefinition, LanguageFreeCursorFn, LanguageFreeProgramFn,
+        LanguageHostRequest, LanguageHostService, LanguageNextTableFn, LanguageOpenTableFn,
+        LanguageValidateFn, command_host_call, command_host_json, function_host_json,
+        invoke_external, language_host, language_host_json, register_command, register_commands,
+        register_language, register_providers, register_type,
+    };
+    pub use crate::{
+        ProviderBatch, ProviderColumn, ProviderDefinition, ProviderExportRequest,
+        ProviderInvokeRequest, ProviderNextBatchFn, ProviderOption, ProviderRelation,
         ProviderValue, TypeCompareFn, TypeDefinition, TypeInputFn, TypeRecvFn, TypeValueFn,
+        encode_provider_batch, provider_buffer, provider_buffer_string, provider_options,
+        provider_relation, provider_relation_columns, provider_set_error, provider_set_handle,
+        provider_state_drop, provider_state_mut, provider_state_new, provider_write_batch,
     };
-    pub use crate::{command_host_call, command_host_json, invoke_external, language_host, language_host_json, register_command, register_commands, register_language, register_providers, register_type, CommandContext, CommandDefinition, CommandFn, CommandHostRequest, CommandHostService, DOC, EXT, ExternalInvokeRequest, ExternalInvokeService, LanguageCallScalarFn, LanguageCompileScalarFn, LanguageCallTableFn, LanguageCompileTableFn, LanguageOpenTableFn, LanguageNextTableFn, LanguageFreeCursorFn, LanguageCallProcedureFn, LanguageCompileProcedureFn, LanguageCallTriggerFn, LanguageCompileTriggerFn, LanguageCallInlineFn, LanguageCompileInlineFn, LanguageDefinition, LanguageFreeProgramFn, LanguageHostRequest, LanguageHostService, LanguageValidateFn, LANGUAGE_HOST_V1};
+    pub use crate::{
+        amphi_command, amphi_extension, amphi_function, amphi_hook, amphi_language,
+        amphi_language_inline, amphi_language_procedure, amphi_language_scalar,
+        amphi_language_table, amphi_language_table_cursor, amphi_language_trigger, amphi_operator,
+        amphi_provider, amphi_type,
+    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    amphi_function!(slugify_abi, pub fn slugify(value: Text) -> Text {
-        Ok(value.to_lowercase().split_whitespace().collect::<Vec<_>>().join("-"))
-    });
+    amphi_function!(
+        slugify_abi,
+        pub fn slugify(value: Text) -> Text {
+            Ok(value
+                .to_lowercase()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("-"))
+        }
+    );
 
     #[test]
     fn fake_host_calls_macro_generated_function_without_engine() {

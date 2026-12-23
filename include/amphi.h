@@ -6,6 +6,7 @@
 
 #define AMPHI_ABI_V1 1u
 #define AMPHI_LANGUAGE_HOST_V1 1u
+#define AMPHI_FUNCTION_HOST_V1 1u
 #define AMPHI_LANGUAGE_OP_BIND_SQL "bind_sql"
 #define AMPHI_LANGUAGE_OP_BIND_SQL_COMMAND "bind_sql_command"
 #define AMPHI_LANGUAGE_OP_CATALOG "catalog"
@@ -175,6 +176,9 @@ typedef struct {
 typedef struct { amphi_buffer operation; amphi_buffer request; } amphi_language_host_request;
 typedef int32_t (*amphi_language_host_call_fn)(const amphi_language_host_request *, amphi_buffer *, amphi_error *);
 typedef struct { uint32_t size; uint32_t version; amphi_language_host_call_fn call; } amphi_language_host_service;
+typedef struct { amphi_buffer operation; amphi_buffer request; } amphi_function_host_request;
+typedef int32_t (*amphi_function_host_call_fn)(const amphi_function_host_request *, amphi_buffer *, amphi_error *);
+typedef struct { uint32_t size; uint32_t version; amphi_function_host_call_fn call; } amphi_function_host_service;
 typedef struct amphi_host {
     uint32_t abi_version;
     uint32_t size;
